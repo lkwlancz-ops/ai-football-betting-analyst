@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: afba
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afba}
+      POSTGRES_DB: afba
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U afba"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://afba:${POSTGRES_PASSWORD:-afba}@postgres:5432/afba
+      REDIS_URL: redis://redis:6379/0
+      MODEL_DIR: /models
+    volumes: [models:/models]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    ports: ["8000:8000"]
+
+  worker:
+    build: ./backend
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://afba:${POSTGRES_PASSWORD:-afba}@postgres:5432/afba
+      REDIS_URL: redis://redis:6379/0
+      MODEL_DIR: /models
+    volumes: [models:/models]
+    depends_on: [api]
+
+  beat:
+    build: ./backend
+    command: celery -A app.worker.celery_app beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://afba:${POSTGRES_PASSWORD:-afba}@postgres:5432/afba
+      REDIS_URL: redis://redis:6379/0
+    depends_on: [api]
+
+  web:
+    build:
+      context: ./frontend
+      args: { API_URL: "http://api:8000" }
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:
+  models:
